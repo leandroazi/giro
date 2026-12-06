@@ -232,7 +232,7 @@ let pacotes = [], fotoUrl = {};
 async function carregarPacotes() {
   try { await sb.rpc("receber_do_escritorio"); } catch {}
   const { data, error } = await sb.from("envios_despachante")
-    .select("token, ficha, fotos, criado_em, expira_em, status, recebido_em, prazo, concluido_em, historico, pendencias")
+    .select("token, ficha, fotos, criado_em, expira_em, status, recebido_em, prazo, concluido_em, historico, pendencias, docs_despachante")
     .eq("despachante_id", user.id).order("recebido_em", { ascending: false });
   pacotes = error ? [] : data || [];
   const paths = pacotes.map((p) => (p.fotos || [])[0]).filter((x) => x && !fotoUrl[x]);
@@ -327,6 +327,8 @@ async function paginaPacote(token, P) {
     fotos = p.fotos.filter((c) => !c.includes("/docs/")).map((c) => url[c]).filter(Boolean);
     docs = ((p.ficha || {}).documentos || []).map((d) => ({ nome: d.nome, tipo: d.tipo, url: url[d.arquivo] })).filter((d) => d.url);
   }
+  const meusDocs = p.docs_despachante || [], urlMeus = {};
+  if (meusDocs.length) { const { data } = await sb.storage.from("perfil").createSignedUrls(meusDocs.map((d) => d.arquivo), 3600); (data || []).forEach((x) => { if (x.signedUrl) urlMeus[x.path] = x.signedUrl; }); }
   const f = p.ficha || {}, pend = p.pendencias || [], idx = STATUS.findIndex((s) => s[0] === p.status), prox = STATUS[idx + 1];
   P({ ativo: "fila", titulo: `${titPacote(p)} · ${f.veiculo?.placa || ""}`, sub: `Recebido em ${dt(p.recebido_em)} · vendedor ${f.emissor?.nome || "—"}`, corpo: `
     <div class="cartao" style="margin-bottom:14px"><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="badge-st ${stCor(p.status)}">${stRot(p.status)}</span>${etapas(p.status)}</div>
@@ -338,6 +340,13 @@ async function paginaPacote(token, P) {
     <div class="cartao" style="margin-bottom:14px"><div class="cab"><h2>Pendências (${abertas(p).length} em aberto)</h2></div>
       ${pend.map((x) => `<div class="item"><span class="dot ${x.aberta ? (x.urgente ? "r" : "a") : "g"}"></span><span style="flex:1;${x.aberta ? "" : "text-decoration:line-through;opacity:.6"}">${esc(x.texto)}</span><span class="muted small">${dt(x.em)}</span>${x.aberta ? `<button class="ok sm" data-res="${esc(x.id)}">Resolver</button>` : ""}</div>`).join("") || '<p class="muted">Nenhuma pendência.</p>'}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><input id="pt" style="flex:1;min-width:200px" maxlength="300" placeholder="Nova pendência (ex.: comprador sem comprovante de endereço)"><label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="pu" style="width:auto"> urgente</label><button id="pa">Adicionar</button></div></div>
+    <div class="cartao" style="margin-bottom:14px"><div class="cab"><h2>Documentos do despachante</h2></div>
+      <p class="muted small" style="margin-top:0">Anexe aqui o que o vendedor precisa receber, como o CRLV novo. Ele baixa pelo app do Giro.</p>
+      ${meusDocs.map((d) => `<div class="item"><span class="dot g"></span><span style="flex:1">${esc(d.nome)} <span class="muted small">${esc((d.tipo || "").toUpperCase())} · ${dt(d.em)}</span></span>${urlMeus[d.arquivo] ? `<a class="btn sec sm" href="${esc(urlMeus[d.arquivo])}" target="_blank" rel="noopener">Abrir</a>` : ""}<button class="sec sm" data-rdoc="${esc(d.id)}">Remover</button></div>`).join("") || '<p class="muted">Nenhum documento anexado.</p>'}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:end">
+        <div><label style="margin-top:0">Tipo</label><select id="dt"><option>CRLV</option><option>CRV / ATPV-e</option><option>Comprovante de pagamento</option><option>Vistoria</option><option>Protocolo</option><option>Outro</option></select></div>
+        <div style="flex:1;min-width:200px"><label style="margin-top:0">Arquivo (PDF, JPG ou PNG, até 10 MB)</label><input id="df" type="file" accept="application/pdf,image/jpeg,image/png"></div>
+        <button id="da">Anexar</button></div></div>
     ${fichaCards(f)}
     ${(f.documentos || []).length ? `<div class="cartao" style="margin-bottom:14px"><h2>Documentos do comprador</h2>${(f.documentos || []).map((d) => { const x = docs.find((y) => y.nome === d.nome); return `<div class="item"><span class="dot ${x ? "g" : "a"}"></span><span style="flex:1">${esc(d.nome)}</span>${x ? `<a class="btn sec sm" href="${esc(x.url)}" target="_blank" rel="noopener">Abrir ${esc((d.tipo || "").toUpperCase())}</a>` : '<span class="muted small">arquivo indisponível</span>'}</div>`; }).join("")}</div>` : ""}
     ${fotos.length ? `<div class="cartao" style="margin-bottom:14px"><h2>Fotos</h2><div class="fotos">${fotos.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Foto ${i + 1}" loading="lazy"></a>`).join("")}</div></div>` : ""}
@@ -346,6 +355,20 @@ async function paginaPacote(token, P) {
   if ($("#av")) $("#av").onclick = () => rec("atualizar_pacote", { p_status: prox[0], p_nota: $("#nota").value || null });
   $("#spz").onclick = () => $("#prazo").value ? rec("atualizar_pacote", { p_prazo: $("#prazo").value }) : msg($("#aviso"), "Escolha uma data.");
   $("#pa").onclick = () => $("#pt").value.trim() ? rec("adicionar_pendencia", { p_texto: $("#pt").value, p_urgente: $("#pu").checked }) : msg($("#aviso"), "Descreva a pendência.");
+  $("#da").onclick = async () => {
+    const arq = $("#df").files[0];
+    if (!arq) return msg($("#aviso"), "Escolha o arquivo.");
+    const ext = (arq.name.split(".").pop() || "").toLowerCase();
+    if (!["pdf", "jpg", "jpeg", "png"].includes(ext)) return msg($("#aviso"), "Use PDF, JPG ou PNG.");
+    if (arq.size > 10 * 1024 * 1024) return msg($("#aviso"), "O arquivo passa de 10 MB.");
+    const caminho = `${user.id}/despachante/${token}/${Date.now()}.${ext}`;
+    const { error: eu } = await sb.storage.from("perfil").upload(caminho, arq, { contentType: arq.type || (ext === "pdf" ? "application/pdf" : "image/jpeg") });
+    if (eu) return msg($("#aviso"), "Não foi possível enviar o arquivo agora.");
+    const { error } = await sb.rpc("adicionar_documento_pacote", { p_token: token, p_nome: $("#dt").value, p_arquivo: caminho, p_tipo: ext });
+    if (error) { await sb.storage.from("perfil").remove([caminho]); return msg($("#aviso"), "Não foi possível registrar o documento."); }
+    rotear();
+  };
+  document.querySelectorAll("[data-rdoc]").forEach((b) => (b.onclick = () => rec("remover_documento_pacote", { p_id: b.dataset.rdoc })));
   document.querySelectorAll("[data-res]").forEach((b) => (b.onclick = () => rec("resolver_pendencia", { p_id: b.dataset.res })));
   $("#pr").onclick = () => window.print();
   $("#cp").onclick = async (e) => { try { await navigator.clipboard.writeText(fichaTexto(f)); e.target.textContent = "Copiado!"; } catch { e.target.textContent = "Não foi possível copiar"; } };
